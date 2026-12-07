@@ -1,0 +1,37 @@
+--- a/src/sync/queue.ts
++++ b/src/sync/queue.ts
+@@ -89,8 +89,9 @@
+       sent.push(action.id);
+       this.inFlight = this.inFlight.filter((entry) => entry.id !== action.id);
+     }
+-    // What the server did not take goes back to the queue, next to anything queued meanwhile.
+-    this.queued = mergeActions(this.queued, this.inFlight);
++    // What the server did not take goes back to the front of the queue: it is older than anything
++    // queued while the flush was running, so it has to be sent first.
++    this.queued = mergeActions(this.inFlight, this.queued);
+     this.inFlight = [];
+     await this.save();
+     return { sent, stoppedAt };
+--- a/tests/sync.test.ts
++++ b/tests/sync.test.ts
+@@ -48,4 +48,20 @@
+     expect(server.snapshot()).toEqual([]);
+     expect(store.state.items.map((item) => item.title)).toEqual(["Pack charger"]);
+   });
++
++  it("keeps a note deleted when the edit before it had to be sent again", async () => {
++    const { store, server, transport } = makeApp();
++    const note = await store.create({ title: "Pack charger", done: false });
++    await store.sync(transport);
++
++    await store.edit(note.id, { title: "Pack charger and cable" });
++    server.failNext((queued) => queued.kind === "update");
++    const firstSync = store.sync(transport);
++    await store.remove(note.id);
++    await firstSync;
++    await store.sync(transport);
++
++    expect(server.snapshot()).toEqual([]);
++    expect(store.state.items).toEqual([]);
++  });
+ });
